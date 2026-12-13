@@ -7,7 +7,7 @@
     "dev": "node --watch --loader ts-node/esm ./src/server.ts",
     "build": "rimraf ./dist && tsc",
     "start": "npm run build && node dist/src/server.js",
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --maxWorkers=2 --forceExit"
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "type": "module",
   "keywords": [],

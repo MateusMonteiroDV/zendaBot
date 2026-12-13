@@ -8,7 +8,18 @@ export class GeminiLlmProvider implements ILlmProvider {
 
   constructor(apiKey?: string, model: string = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite") {
     const key = apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "dummy_key";
-    this.client = new GoogleGenAI({ apiKey: key });
+    this.client = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        retryOptions: {
+          httpStatusCodes: [503],
+          attempts: 3,
+          initialDelay: 0.5,
+          expBase: 2,
+          jitter: 0,
+        },
+      },
+    });
     this.model = model;
   }
 
@@ -61,26 +72,11 @@ export class GeminiLlmProvider implements ILlmProvider {
       ];
     }
 
-    let response: any;
-    try {
-      response = await this.client.models.generateContent({
-        model: this.model,
-        contents,
-        config,
-      });
-    } catch (err: any) {
-      if (err?.message?.includes("503") || err?.message?.includes("high demand")) {
-        console.warn("[GeminiLlmProvider] High demand (503). Retrying in 1.5s...");
-        await new Promise((res) => setTimeout(res, 1500));
-        response = await this.client.models.generateContent({
-          model: this.model,
-          contents,
-          config,
-        });
-      } else {
-        throw err;
-      }
-    }
+    const response = await this.client.models.generateContent({
+      model: this.model,
+      contents,
+      config,
+    });
 
     const toolCalls: LlmToolCall[] = [];
     if (response.functionCalls && response.functionCalls.length > 0) {

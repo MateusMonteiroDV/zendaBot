@@ -200,7 +200,13 @@ describe("Gemini & Multi-LLM Provider AI Service Tests", () => {
       mockGeminiProvider.chat.mockRejectedValue(new Error("Gemini 503 Service Unavailable"));
       mockBook.execute.mockResolvedValue({} as any);
 
-      const reply = await aiService.generateReply("Quero agendar amanhã às 16:00", baseContext);
+      const incomplete = await aiService.generateReply("Quero agendar amanhã às 16:00", baseContext);
+      expect(incomplete).toContain("CPF");
+      expect(mockBook.execute).not.toHaveBeenCalled();
+
+      const reply = await aiService.generateReply(
+        "Quero agendar amanhã às 16:00, nome: Beatriz Teste, CPF 000.000.000-00", baseContext
+      );
 
       expect(mockBook.execute).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -210,5 +216,21 @@ describe("Gemini & Multi-LLM Provider AI Service Tests", () => {
       );
       expect(reply).toContain("Agendamento confirmado com sucesso no Google Agenda");
     });
+  });
+});
+
+describe("Gemini HTTP retries", () => {
+  it.each([[503, 3], [400, 1]])("limits attempts for HTTP %i", async (status, attempts) => {
+    const request = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ error: { code: status, message: "Request failed" } }, { status })
+    );
+    try {
+      const provider = new GeminiLlmProvider("test-key");
+      await expect(provider.chat({ messages: [{ role: "user", content: "Olá" }] }))
+        .rejects.toMatchObject({ status });
+      expect(request).toHaveBeenCalledTimes(attempts);
+    } finally {
+      request.mockRestore();
+    }
   });
 });

@@ -1,10 +1,8 @@
-# zendaBot — Multi-Tenant Autonomous WhatsApp AI Scheduling Agent
+# zendaBot
 
-**zendaBot** is a production-oriented, multi-tenant autonomous AI agent that automates end-to-end appointment discovery, booking, and cancellation directly over WhatsApp, combining **LLM Function/Tool Calling** with deterministic guardrails and real-time **Google Calendar API v3** synchronization.
+zendaBot lets customers check availability, book appointments and cancel visits through WhatsApp. A TypeScript service connects the conversation to Google Calendar. Each business has its own WhatsApp session, calendar settings and opening hours.
 
-Built with **Clean Architecture** in **TypeScript / Node.js**, **PostgreSQL**, and **React**, zendaBot lets each clinic or service business (tenant) run its own isolated WhatsApp session and calendar workflow without manual intervention.
-
----
+For example, a customer can ask “Quais horários estão livres amanhã?” The model selects the availability tool, the scheduling service checks the calendar, and the assistant replies with the available times.
 
 ## Architecture & Agent Flow
 
@@ -12,9 +10,9 @@ Built with **Clean Architecture** in **TypeScript / Node.js**, **PostgreSQL**, a
 flowchart LR
     WA["WhatsApp Client"] -->|"Incoming Message"| BL["Baileys Multi-Tenant Adapter"]
     BL -->|"Route by tenantId"| UC["ProcessWhatsAppMessageUseCase"]
-    UC -->|"Context + Tools"| LLM["LLM Service (Groq Llama 3.3 / Google Gemini)"]
+    UC -->|"Context + Tools"| LLM["LLM provider"]
     LLM -->|"Native Tool Calling"| TOOLS["Scheduling Use Cases<br/>(consultar_horarios_disponiveis,<br/>agendar_consulta, cancelar_consulta)"]
-    LLM -.->|"503 Retry w/ Backoff<br/>or Outage Fallback"| FB["Deterministic fallbackIntentHandler"]
+    LLM -.->|"Provider failure"| FB["Deterministic fallbackIntentHandler"]
     FB --> TOOLS
     TOOLS -->|"Real-Time Slots & Events"| GC["Google Calendar API v3"]
     TOOLS -->|"Tenant State & Bookings"| PG["PostgreSQL"]
@@ -24,21 +22,14 @@ For full layer diagrams, domain ports, and sequence diagrams, see [`ARCHITECTURE
 
 ---
 
-## Key Applied AI & Engineering Highlights
+## How scheduling works
 
-- **Native LLM Tool / Function Calling:** Integrates **Groq LLM (Llama 3.3)** and **Google Gemini (`@google/genai`)** with structured tool declarations (`consultar_horarios_disponiveis`, `agendar_consulta`, `cancelar_consulta`) to read availability and mutate calendar events safely.
-- **Production Resilience & Guardrails:**
-  - Exponential backoff retry handling for transient LLM `503` errors.
-  - Deterministic **`fallbackIntentHandler`** that detects date/time and intent patterns (`agendar`, `cancelar`, `horários`) to keep scheduling operational during LLM rate-limits or outages.
-  - Mandatory customer **full name and CPF validation** before confirming bookings, plus duplicate-submission prevention and tenant-timezone-aware conflict checks.
-- **True Multi-Tenant Isolation:**
-  - Segregated WhatsApp socket sessions per tenant (`auth/tenant_<tenantId>/`) via `@whiskeysockets/baileys`.
-  - Per-tenant Google Calendar v3 credentials (OAuth2 or Service Account), timezone, business hours, and configurable appointment slot durations.
-- **Clean Architecture & Automated Tests:**
-  - Strict separation across `domain/`, `application/`, `infrastructure/`, and `presentation/` with an explicit DI container (`src/container.ts`).
-  - Full Jest unit & integration test suite covering auth, Google Calendar slot conflict math, scheduling use cases, Groq AI tool calling + deterministic fallback, multi-tenant WhatsApp message routing, and Express HTTP endpoints.
+- **Tool calling.** The assistant can check slots, book a visit, list appointments and cancel a booking. Select Gemini, Groq, OpenAI or Claude with `AI_PROVIDER`.
+- **Retries.** The Gemini SDK retries HTTP 503 responses twice, waiting 0.5 seconds and then 1 second. Retries apply to model requests, not calendar actions.
+- **Fallback.** When the provider fails, a rule-based handler recognizes common Portuguese requests. To book through this path, include the date, time, name and CPF in the message. The handler checks the CPF format, not its check digits.
+- **Tenant settings.** Each tenant has a calendar ID, time zone, opening hours and appointment duration. WhatsApp session data stays under `backend/auth/` when running with Compose.
 
----
+Use synthetic data for demos. Booking notes can contain personal identifiers. The repositories can fall back to in-memory storage when PostgreSQL is unavailable, so verify persistence before relying on the data.
 
 ## Tech Stack
 
@@ -64,17 +55,14 @@ cd zendaBot
 
 ### 2. Configure environment variables
 
-Create a `.env` file in the project root (see `backend/env.example` for the full list of AI, Google Calendar, and JWT variables):
+Copy the root template on a fresh checkout.
 
-```env
-USER_DATABASE_DEV=postgres
-HOST_DATABASE_DEV=db
-DB_DATABASE_DEV=zendabot_db
-PS_DATABASE_DEV=postgres123
-PORT_DATABASE_DEV=5432
+```bash
+cp .env.example .env
+openssl rand -hex 32
 ```
 
-> **Note:** Never commit `.env` files to version control.
+Set `JWT_SECRET_KEY` in `.env` to the generated value. Production startup requires a key. Without one, development sessions expire on restart. Set the database credentials, the selected model provider's API key and the Google Calendar credentials for your test calendar. Keep the file private.
 
 ### 3. Run the stack
 
@@ -96,5 +84,9 @@ docker compose down
 
 ```bash
 cd backend
+npm ci
 npm test
 ```
+
+
+If npm blocks Git dependencies, review the pinned `libsignal` dependency in `backend/package-lock.json` before running `npm ci --allow-git=all`. Use a disposable database for integration tests. The suite creates test users and appointments.

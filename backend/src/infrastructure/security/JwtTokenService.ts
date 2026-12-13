@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { ITokenService, TokenPayload } from "../../domain/repositories/ISecurityService.js";
 import { AppError } from "../../domain/errors/AppError.js";
@@ -6,7 +7,11 @@ export class JwtTokenService implements ITokenService {
   private secret: string;
 
   constructor(secret?: string) {
-    this.secret = secret || process.env.JWT_SECRET_KEY || "default_jwt_secret_zenda_bot";
+    const key = secret || process.env.JWT_SECRET_KEY;
+    if (!key && process.env.NODE_ENV === "production") {
+      throw new Error("JWT_SECRET_KEY is required in production");
+    }
+    this.secret = key || randomBytes(32).toString("hex");
   }
 
   async encode(payload: TokenPayload): Promise<string> {

@@ -189,7 +189,7 @@ describe("GroqAIService & Google Calendar AI Tool Calling Tests", () => {
       mockGroqClient.chat.completions.create.mockRejectedValue(new Error("Timeout"));
       mockBook.execute.mockResolvedValue({} as any);
 
-      const reply = await groqService.generateReply("Quero agendar 2026-11-05 às 15:30", baseContext);
+      const reply = await groqService.generateReply("Quero agendar 2026-11-05 às 15:30, nome: Lucas Teste, CPF 000.000.000-00", baseContext);
 
       expect(mockBook.execute).toHaveBeenCalledWith(
         expect.objectContaining({

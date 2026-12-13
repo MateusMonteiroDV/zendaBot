@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, jest } from "@jest/globals";
+import { describe, it, expect, beforeEach, afterAll, jest } from "@jest/globals";
+import pool from "../../src/infrastructure/database/connection.js";
 import { ProcessWhatsAppMessageUseCase } from "../../src/application/use-cases/whatsapp/ProcessWhatsAppMessageUseCase.js";
 import { BaileysWhatsAppAdapter } from "../../src/infrastructure/external/whatsapp/BaileysWhatsAppAdapter.js";
 import { IAIService, AIConversationContext } from "../../src/domain/repositories/IAIService.js";
@@ -6,6 +7,8 @@ import { PostgresTenantRepository } from "../../src/infrastructure/database/repo
 import { Tenant } from "../../src/domain/entities/Tenant.js";
 
 describe("WhatsApp Multi-Tenant Message Flow Tests", () => {
+  afterAll(() => pool.end());
+
   let adapter: BaileysWhatsAppAdapter;
   let mockAIService: jest.Mocked<IAIService>;
   let tenantRepo: PostgresTenantRepository;

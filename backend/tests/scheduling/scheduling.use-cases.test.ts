@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, jest } from "@jest/globals";
+import { describe, it, expect, beforeEach, afterAll, jest } from "@jest/globals";
+import pool from "../../src/infrastructure/database/connection.js";
 import { BookAppointmentUseCase } from "../../src/application/use-cases/scheduling/BookAppointmentUseCase.js";
 import { CancelAppointmentUseCase } from "../../src/application/use-cases/scheduling/CancelAppointmentUseCase.js";
 import { GetAvailableSlotsUseCase } from "../../src/application/use-cases/scheduling/GetAvailableSlotsUseCase.js";
@@ -9,6 +10,8 @@ import { IGoogleCalendarService } from "../../src/domain/repositories/IGoogleCal
 import { Tenant } from "../../src/domain/entities/Tenant.js";
 
 describe("Scheduling Use Cases Tests", () => {
+  afterAll(() => pool.end());
+
   let tenantRepo: PostgresTenantRepository;
   let appointmentRepo: PostgresAppointmentRepository;
   let mockGoogleCalendarService: jest.Mocked<IGoogleCalendarService>;

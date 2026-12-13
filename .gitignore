@@ -1,17 +1,16 @@
+node_modules/
 
 # Backend
-backend/node_modules/
 backend/.env
 backend/dist/
 
 # Frontend
-frontend/node_modules/
 frontend/dist/
 frontend/build/
 
 # Sessions
-backend/auth/
-auth/
+/backend/auth/
+/auth/
 
 .env
 # Common

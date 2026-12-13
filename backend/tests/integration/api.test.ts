@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, jest } from "@jest/globals";
 import { Server } from "http";
 import { app } from "../../src/app.js";
 import { appContainer } from "../../src/container.js";
+import pool from "../../src/infrastructure/database/connection.js";
 
 describe("API Integration Tests (Express Endpoints)", () => {
   let server: Server;
@@ -10,6 +11,10 @@ describe("API Integration Tests (Express Endpoints)", () => {
   let testTenantId: string;
 
   beforeAll(async () => {
+    jest.spyOn(appContainer.aiService.getProvider(), "chat").mockResolvedValue({ text: "Olá!" });
+    jest.spyOn(appContainer.googleCalendarService, "getAvailableSlots").mockResolvedValue([
+      { startTime: "2026-11-10T09:00:00", endTime: "2026-11-10T09:30:00", available: true },
+    ]);
     jest.spyOn(appContainer.googleCalendarService, "createEvent").mockImplementation(async (_cfg, input) => ({
       id: "mock_gcal_evt_integration",
       summary: input.summary,
@@ -35,6 +40,8 @@ describe("API Integration Tests (Express Endpoints)", () => {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
+    await pool.end();
+    jest.restoreAllMocks();
   });
 
   describe("Authentication Endpoints", () => {
@@ -54,10 +61,20 @@ describe("API Integration Tests (Express Endpoints)", () => {
       expect(res.status).toBe(201);
       const data: any = await res.json();
       expect(data.token).toBeDefined();
+      expect(data.user).not.toHaveProperty("passwordHash");
       expect(data.user.email).toBe("api_test_user@novavida.com");
 
       authToken = data.token;
       testTenantId = data.user.id;
+    });
+
+    it("rejects duplicate signups regardless of email casing", async () => {
+      const res = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Teste", email: "API_TEST_USER@novavida.com", password: "password12345" }),
+      });
+      expect(res.status).toBe(400);
     });
 
     it("POST /api/auth/login should authenticate user and return 200 with token", async () => {
@@ -73,6 +90,7 @@ describe("API Integration Tests (Express Endpoints)", () => {
       expect(res.status).toBe(200);
       const data: any = await res.json();
       expect(data.token).toBeDefined();
+      expect(data.user).not.toHaveProperty("passwordHash");
       expect(data.user.email).toBe("api_test_user@novavida.com");
     });
 
