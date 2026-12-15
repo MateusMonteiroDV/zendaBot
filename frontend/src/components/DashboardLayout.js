@@ -1,3 +1,4 @@
+import BrandMark from './BrandMark';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -68,9 +69,7 @@ export default function DashboardLayout({ activeTab, setActiveTab, children }) {
         {/* Logo */}
         <div className="h-16 flex items-center px-6 border-b border-slate-800 justify-between">
           <Link to="/" className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center shadow-md">
-              <span className="text-lg font-black text-white">Z</span>
-            </div>
+            <BrandMark inverse size={36} />
             <span className="text-xl font-bold tracking-tight text-white">zendaBot</span>
           </Link>
           <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-md">

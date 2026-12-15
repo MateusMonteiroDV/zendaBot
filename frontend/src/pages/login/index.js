@@ -1,3 +1,4 @@
+import BrandMark from '../../components/BrandMark';
 import React, { useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, useNavigate } from 'react-router-dom';
@@ -62,9 +63,7 @@ export default function Login() {
         {/* Login Card */}
         <div className="w-full max-w-md bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-2xl p-8 shadow-2xl relative z-10">
           <div className="text-center mb-8">
-            <div className="h-12 w-12 rounded-xl bg-gradient-to-tr from-indigo-600 via-purple-600 to-emerald-400 flex items-center justify-center shadow-lg shadow-indigo-500/20 mx-auto mb-4">
-              <span className="text-2xl font-black text-white">Z</span>
-            </div>
+            <BrandMark inverse size={48} className="mx-auto mb-4" />
             <h1 className="text-2xl font-bold text-white tracking-tight">Bem-vindo de volta</h1>
             <p className="text-xs text-slate-400 mt-1">
               Entre com suas credenciais para gerenciar seus agendamentos

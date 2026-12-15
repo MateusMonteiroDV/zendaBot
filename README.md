@@ -1,3 +1,5 @@
+<img src="frontend/public/brand/zendaBot.svg" width="72" height="72" alt="" />
+
 # zendaBot
 
 zendaBot lets customers check availability, book appointments and cancel visits through WhatsApp. A TypeScript service connects the conversation to Google Calendar. Each business has its own WhatsApp session, calendar settings and opening hours.
