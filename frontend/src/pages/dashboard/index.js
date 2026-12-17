@@ -13,13 +13,13 @@ export default function Dashboard() {
   return (
     <>
       <Helmet>
-        <title>zendaBot | Painel de Controle</title>
-        <meta name="description" content="Painel de gerenciamento do zendaBot" />
+        <title>zendaBot | Dashboard</title>
+        <meta name="description" content="Manage your zendaBot AI scheduling workspace" />
       </Helmet>
 
       <DashboardLayout activeTab={activeTab} setActiveTab={setActiveTab}>
         {activeTab === 'overview' && <OverviewTab setActiveTab={setActiveTab} />}
-        {activeTab === 'whatsapp' && <WhatsAppTab />}
+        {activeTab === 'whatsapp' && <WhatsAppTab setActiveTab={setActiveTab} />}
         {activeTab === 'appointments' && <AppointmentsTab />}
         {activeTab === 'simulator' && <SimulatorTab />}
         {activeTab === 'settings' && <SettingsTab />}
