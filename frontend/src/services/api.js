@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+export const API_BASE_URL = (process.env.REACT_APP_API_URL || '').trim().replace(/\/+$/, '') || '/api';
+export const GOOGLE_AUTH_URL = `${API_BASE_URL}/auth/google`;
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -9,16 +10,15 @@ export const api = axios.create({
   },
 });
 
-// Interceptor para injetar token JWT em todas as requisições autenticadas
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('zendabot_token');
-  if (token) {
+  if (token && !config.headers?.Authorization && !config.headers?.authorization) {
+    config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
 
-// Interceptor de resposta para capturar erros 401
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -32,7 +32,6 @@ api.interceptors.response.use(
   }
 );
 
-// Serviços de Autenticação
 export const authService = {
   login: async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
@@ -48,9 +47,23 @@ export const authService = {
     });
     return res.data;
   },
+  demo: async () => {
+    const res = await api.post('/auth/demo');
+    return res.data;
+  },
+  me: async (overrideToken) => {
+    const config = overrideToken
+      ? { headers: { Authorization: `Bearer ${overrideToken}` } }
+      : undefined;
+    const res = await api.get('/auth/me', config);
+    return res.data;
+  },
+  googleStatus: async () => {
+    const res = await api.get('/auth/google/status');
+    return res.data;
+  },
 };
 
-// Serviços do WhatsApp / Baileys
 export const whatsappService = {
   getStatus: async (tenantId) => {
     const res = await api.get(`/whatsapp/${tenantId}/status`);
@@ -64,7 +77,7 @@ export const whatsappService = {
     const res = await api.post(`/whatsapp/${tenantId}/disconnect`);
     return res.data;
   },
-  sendWebhookMessage: async (tenantId, text, senderName = 'Cliente Teste', phone = '5511999998888') => {
+  sendWebhookMessage: async (tenantId, text, senderName = 'Web Guest', phone = '14155550100') => {
     const res = await api.post(`/whatsapp/${tenantId}/webhook`, {
       key: {
         remoteJid: `${phone}@s.whatsapp.net`,
@@ -79,7 +92,6 @@ export const whatsappService = {
   },
 };
 
-// Serviços de Agendamento e Google Agenda
 export const schedulingService = {
   getSlots: async (tenantId, date) => {
     const res = await api.get(`/scheduling/${tenantId}/slots`, {

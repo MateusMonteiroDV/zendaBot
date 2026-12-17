@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ArrowRight, CalendarDays, Cpu, MessageSquareText, Radio } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { whatsappService, schedulingService } from '../../services/api';
 
@@ -17,206 +18,152 @@ export default function OverviewTab({ setActiveTab }) {
           whatsappService.getStatus(tenantId),
           schedulingService.listAppointments(tenantId),
         ]);
-
         if (isMounted) {
           if (wa.status === 'fulfilled') setWaStatus(wa.value);
           if (appts.status === 'fulfilled') setAppointments(appts.value?.appointments || []);
         }
       } catch (err) {
-        console.error('Erro ao carregar dados do overview:', err);
+        console.error('Failed to load overview:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
     }
-
     loadData();
     return () => {
       isMounted = false;
     };
   }, [tenantId]);
 
+  const isEdgeSimulator = waStatus.status === 'simulator_mode';
   const isWaConnected = waStatus.status === 'connected';
+  const scheduledCount = appointments.filter((a) => a.status === 'scheduled').length;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Welcome Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-900/60 via-purple-900/40 to-slate-900 p-6 sm:p-8 border border-indigo-700/30">
-        <div className="relative z-10 max-w-2xl">
-          <span className="inline-block px-3 py-1 text-xs font-semibold bg-indigo-500/20 text-indigo-300 rounded-full border border-indigo-400/20 mb-3">
-            Assistente Virtual Ativo
-          </span>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-            Olá, {user?.name || 'Gestor'}! 👋
+    <div className="space-y-6 max-w-6xl mx-auto">
+      <div className="bg-zb-pine text-white rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="max-w-2xl space-y-2">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
+            {user?.name || 'Workspace'} Reception Desk
           </h2>
-          <p className="mt-2 text-sm sm:text-base text-slate-300 leading-relaxed">
-            Bem-vindo ao centro de operações do <strong className="text-white">zendaBot</strong>.
-            Seu robô atende clientes 24/7 no WhatsApp, consulta vagas em tempo real e sincroniza com o Google Agenda.
+          <p className="text-sm text-emerald-100/80 leading-relaxed">
+            Chat with your AI receptionist, review upcoming visits, and manage open time slots from one workspace.
           </p>
-
-          <div className="mt-5 flex flex-wrap gap-3">
-            <button
-              onClick={() => setActiveTab('whatsapp')}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-semibold shadow-md transition-all flex items-center gap-2"
-            >
-              <span>{isWaConnected ? 'Ver Conexão WhatsApp' : 'Conectar WhatsApp Agora'}</span>
-              <span>→</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('simulator')}
-              className="px-4 py-2 bg-slate-800/80 hover:bg-slate-700 text-slate-200 rounded-lg text-sm font-medium border border-slate-700 transition-colors"
-            >
-              Testar Chat com IA
-            </button>
-          </div>
         </div>
 
-        {/* Ambient glow decoration */}
-        <div className="absolute right-0 top-0 -mt-12 -mr-12 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div className="flex flex-wrap gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('simulator')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-zb-primary hover:bg-zb-primary-hover text-white rounded-xl text-sm font-semibold transition-colors"
+          >
+            <MessageSquareText className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+            <span>Open Reception Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('appointments')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-zb-pine-soft hover:bg-white/10 text-white rounded-xl text-sm font-medium border border-white/15 transition-colors"
+          >
+            <span>Schedule &amp; Slots</span>
+            <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        {/* WhatsApp Status Card */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">WhatsApp Baileys</span>
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isWaConnected
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                  : 'bg-amber-400'
-              }`}
-            ></span>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-zb-surface border border-zb-border rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-medium text-zb-muted-ink">
+            <span>Reception Status</span>
+            <Radio className="w-4 h-4 text-zb-primary" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="mt-3">
-            <h3 className="text-xl font-bold text-white capitalize">
-              {isWaConnected ? 'Conectado' : waStatus.status === 'qr_ready' ? 'Aguardando QR' : 'Desconectado'}
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              {isWaConnected ? 'Pronto para receber mensagens' : 'Escaneie o QR Code no painel'}
+            <div className="font-display text-xl font-bold text-zb-pine">
+              {isEdgeSimulator || isWaConnected ? 'Online' : 'Standby'}
+            </div>
+            <p className="text-xs text-zb-muted-ink mt-1">
+              {isWaConnected ? 'WhatsApp Business active' : 'Web reception chat active'}
             </p>
           </div>
-          <button
-            onClick={() => setActiveTab('whatsapp')}
-            className="mt-4 text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
-          >
-            Gerenciar Conexão →
-          </button>
         </div>
 
-        {/* Appointments Count Card */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">Consultas Marcadas</span>
-            <span className="p-1.5 bg-purple-500/10 text-purple-400 rounded-md">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            </span>
+        <div className="bg-zb-surface border border-zb-border rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-medium text-zb-muted-ink">
+            <span>Active Bookings</span>
+            <CalendarDays className="w-4 h-4 text-zb-primary" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="mt-3">
-            <h3 className="text-2xl font-black text-white">{appointments.length}</h3>
-            <p className="text-xs text-slate-400 mt-1">Total de registros no sistema</p>
+            <div className="font-display text-2xl font-extrabold text-zb-pine tabular-nums">{scheduledCount}</div>
+            <p className="text-xs text-zb-muted-ink mt-1 tabular-nums">{appointments.length} total scheduled visits</p>
           </div>
-          <button
-            onClick={() => setActiveTab('appointments')}
-            className="mt-4 text-xs font-semibold text-purple-400 hover:text-purple-300 flex items-center gap-1"
-          >
-            Ver Agendamentos →
-          </button>
         </div>
 
-        {/* Google Calendar Sync Card */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">Google Calendar</span>
-            <span className="p-1.5 bg-blue-500/10 text-blue-400 rounded-md">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            </span>
+        <div className="bg-zb-surface border border-zb-border rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-medium text-zb-muted-ink">
+            <span>Calendar Guard</span>
+            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zb-muted text-zb-pine">UTC</span>
           </div>
           <div className="mt-3">
-            <h3 className="text-xl font-bold text-white">Sincronizado</h3>
-            <p className="text-xs text-slate-400 mt-1">Slots e eventos em tempo real</p>
+            <div className="font-display text-xl font-bold text-zb-pine">Conflict-Free</div>
+            <p className="text-xs text-zb-muted-ink mt-1">Automatic overlap protection</p>
           </div>
-          <button
-            onClick={() => setActiveTab('settings')}
-            className="mt-4 text-xs font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1"
-          >
-            Configurar Calendário →
-          </button>
         </div>
 
-        {/* AI Provider Engine Card */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-400">Motor de IA</span>
-            <span className="p-1.5 bg-emerald-500/10 text-emerald-400 rounded-md">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-            </span>
+        <div className="bg-zb-surface border border-zb-border rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-medium text-zb-muted-ink">
+            <span>AI Receptionist</span>
+            <Cpu className="w-4 h-4 text-zb-primary" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="mt-3">
-            <h3 className="text-xl font-bold text-white">Multi-LLM</h3>
-            <p className="text-xs text-slate-400 mt-1">Gemini / Groq + Fallback Ativo</p>
+            <div className="font-display text-xl font-bold text-zb-pine">24/7 Active</div>
+            <p className="text-xs text-zb-muted-ink mt-1">Instant slot checks &amp; booking</p>
           </div>
-          <button
-            onClick={() => setActiveTab('simulator')}
-            className="mt-4 text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
-          >
-            Abrir Chat de Teste →
-          </button>
         </div>
       </div>
 
-      {/* Recent Appointments & System Status */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent appointments table */}
-        <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-base font-bold text-white">Últimos Agendamentos</h3>
+        <div className="lg:col-span-2 bg-zb-surface border border-zb-border rounded-2xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-zb-border flex items-center justify-between">
+            <h3 className="font-display text-base font-bold text-zb-pine">Recent Appointments</h3>
             <button
+              type="button"
               onClick={() => setActiveTab('appointments')}
-              className="text-xs text-indigo-400 hover:text-indigo-300 font-medium"
+              className="text-xs font-semibold text-zb-primary hover:underline"
             >
-              Ver todos ({appointments.length})
+              View all ({appointments.length})
             </button>
           </div>
 
           {loading ? (
-            <div className="py-8 text-center text-slate-400 text-sm">Carregando consultas...</div>
+            <div className="py-10 text-center text-zb-muted-ink text-sm">Loading appointments...</div>
           ) : appointments.length === 0 ? (
-            <div className="py-8 text-center bg-slate-950/50 rounded-lg border border-slate-800/80">
-              <p className="text-sm text-slate-400">Nenhum agendamento registrado ainda.</p>
-              <p className="text-xs text-slate-500 mt-1">
-                Conecte seu WhatsApp ou crie um agendamento de teste!
-              </p>
+            <div className="py-10 px-6 text-center text-sm text-zb-muted-ink">
+              No appointments booked yet. Open Reception Chat to schedule one.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="text-xs text-slate-400 border-b border-slate-800">
-                    <th className="pb-3 font-semibold">Cliente</th>
-                    <th className="pb-3 font-semibold">Telefone</th>
-                    <th className="pb-3 font-semibold">Início</th>
-                    <th className="pb-3 font-semibold">Status</th>
+                  <tr className="text-[11px] uppercase tracking-wider text-zb-muted-ink bg-zb-bg border-b border-zb-border">
+                    <th className="px-5 py-3 font-semibold">Client</th>
+                    <th className="px-5 py-3 font-semibold">Phone</th>
+                    <th className="px-5 py-3 font-semibold">Start Time (UTC)</th>
+                    <th className="px-5 py-3 font-semibold">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {appointments.slice(0, 5).map((appt) => (
-                    <tr key={appt.id} className="text-slate-200">
-                      <td className="py-3 font-medium text-white">{appt.clientName}</td>
-                      <td className="py-3 text-slate-400 font-mono text-xs">{appt.clientPhone}</td>
-                      <td className="py-3 text-xs">{new Date(appt.startTime).toLocaleString('pt-BR')}</td>
-                      <td className="py-3">
+                <tbody className="divide-y divide-zb-border">
+                  {appointments.slice(0, 6).map((appt) => (
+                    <tr key={appt.id} className="hover:bg-zb-bg/60">
+                      <td className="px-5 py-3.5 font-semibold text-zb-ink">{appt.clientName}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-zb-muted-ink">{appt.clientPhone}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-zb-ink tabular-nums">
+                        {appt.startTime.slice(0, 16).replace('T', ' ')}
+                      </td>
+                      <td className="px-5 py-3.5">
                         <span
-                          className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
+                          className={`inline-block font-mono text-[11px] px-2 py-0.5 rounded font-semibold ${
                             appt.status === 'scheduled'
-                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                              ? 'bg-emerald-50 text-zb-primary border border-emerald-200'
+                              : 'bg-red-50 text-zb-danger border border-red-200'
                           }`}
                         >
                           {appt.status}
@@ -230,39 +177,28 @@ export default function OverviewTab({ setActiveTab }) {
           )}
         </div>
 
-        {/* Quick Quick Guide / Architecture specs */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 space-y-4">
-          <h3 className="text-base font-bold text-white">Como Funciona o Fluxo</h3>
-          
-          <div className="space-y-3 text-xs text-slate-300">
-            <div className="flex gap-3 items-start">
-              <span className="flex-shrink-0 h-6 w-6 rounded-full bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 flex items-center justify-center font-bold">
+        <div className="bg-zb-surface border border-zb-border rounded-2xl p-5 space-y-4">
+          <h3 className="font-display text-base font-bold text-zb-pine">How Booking Works</h3>
+          <ol className="space-y-3.5 text-xs text-zb-muted-ink">
+            <li className="flex gap-3 items-start">
+              <span className="h-6 w-6 rounded-full bg-zb-muted text-zb-pine font-mono font-bold flex items-center justify-center shrink-0">
                 1
               </span>
-              <p>O cliente manda mensagem no WhatsApp perguntando sobre horários ou querendo agendar.</p>
-            </div>
-            <div className="flex gap-3 items-start">
-              <span className="flex-shrink-0 h-6 w-6 rounded-full bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 flex items-center justify-center font-bold">
+              <p>Clients ask for open times, book a visit, review appointments, or cancel in plain language.</p>
+            </li>
+            <li className="flex gap-3 items-start">
+              <span className="h-6 w-6 rounded-full bg-zb-muted text-zb-pine font-mono font-bold flex items-center justify-center shrink-0">
                 2
               </span>
-              <p>A IA analisa o contexto, faz Function Calling e consulta slots vagos no Google Calendar.</p>
-            </div>
-            <div className="flex gap-3 items-start">
-              <span className="flex-shrink-0 h-6 w-6 rounded-full bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 flex items-center justify-center font-bold">
+              <p>Your AI receptionist understands the request and checks live clinic availability.</p>
+            </li>
+            <li className="flex gap-3 items-start">
+              <span className="h-6 w-6 rounded-full bg-zb-muted text-zb-pine font-mono font-bold flex items-center justify-center shrink-0">
                 3
               </span>
-              <p>O evento é criado na agenda e persistido no PostgreSQL simultaneamente com confirmação instantânea.</p>
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-slate-800">
-            <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 text-xs">
-              <p className="font-semibold text-slate-200">Precisa de suporte ou customização?</p>
-              <p className="text-slate-400 mt-1">
-                Acesse o menu de Configurações para definir seus horários de expediente e fuso horário.
-              </p>
-            </div>
-          </div>
+              <p>Open slots are verified against your schedule before any reservation is confirmed.</p>
+            </li>
+          </ol>
         </div>
       </div>
     </div>
