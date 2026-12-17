@@ -1,175 +1,21 @@
-interface Env {
-  DB: D1Database;
-  AI: {
-    run(
-      model: string,
-      input: Record<string, unknown>
-    ): Promise<{
-      response?: unknown;
-      tool_calls?: unknown;
-      choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown } }>;
-      [key: string]: unknown;
-    }>;
-  };
-  ASSETS: Fetcher;
-  JWT_SECRET?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-}
-
-interface JwtPayload {
-  sub: string;
-  email: string;
-  exp: number;
-}
-
-interface TenantRow {
-  id: string;
-  user_name: string;
-  email: string;
-  user_password: string;
-  business_name: string;
-  calendar_id: string;
-  timezone: string;
-  business_hours_start: string;
-  business_hours_end: string;
-  appointment_duration_minutes: number;
-}
-
-interface AppointmentRow {
-  id: string;
-  tenant_id: string;
-  client_phone: string;
-  client_name: string;
-  google_event_id: string | null;
-  start_time: string;
-  end_time: string;
-  status: string;
-  summary: string;
-  description: string;
-  client_email: string;
-}
-
-interface AgentDecision {
-  action: "check_slots" | "book" | "list" | "cancel" | "reply";
-  date?: string;
-  time?: string;
-  clientName?: string;
-  serviceName?: string;
-  reply?: string;
-}
+import type { Env } from "./env.ts";
+import type { AgentDecision, AppointmentRow, JwtPayload, TenantRow } from "./domain/types.ts";
+import { serializeAppointment, serializeTenant } from "./domain/types.ts";
+import {
+  isPlainObject,
+  isValidIsoDate,
+  normalizeTimeHm,
+  optionalTrimmedString,
+  parseBookingDate,
+  parseHm,
+  resolveRelativeDate,
+} from "./domain/scheduling.ts";
+import { DEFAULT_REPLY, SCHEDULING_TOOLS, TOOL_NAMES, TOOL_TO_ACTION } from "./domain/schedulingTools.ts";
 
 const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 
-const DEFAULT_REPLY =
-  "Hi! I can check available times, book an appointment, list upcoming visits, or cancel an appointment.";
-
 const SERVICE_UNAVAILABLE_MESSAGE =
   "Scheduling service is temporarily unavailable. Please try again shortly.";
-
-const TOOL_NAMES: Record<AgentDecision["action"], string> = {
-  check_slots: "get_available_slots",
-  book: "book_appointment",
-  list: "list_appointments",
-  cancel: "cancel_appointment",
-  reply: "reply",
-};
-
-const TOOL_TO_ACTION: Record<string, Exclude<AgentDecision["action"], "reply">> = {
-  get_available_slots: "check_slots",
-  book_appointment: "book",
-  list_appointments: "list",
-  cancel_appointment: "cancel",
-};
-
-const SCHEDULING_TOOLS = [
-  {
-    type: "function" as const,
-    function: {
-      name: "get_available_slots",
-      description: "Check available appointment time slots for a specific date.",
-      parameters: {
-        type: "object",
-        properties: {
-          date: {
-            type: "string",
-            description: 'Target date in YYYY-MM-DD format, "today", or "tomorrow". Defaults to tomorrow.',
-          },
-        },
-        required: [],
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "book_appointment",
-      description: "Book a new appointment for a patient on a specific date and time.",
-      parameters: {
-        type: "object",
-        properties: {
-          date: {
-            type: "string",
-            description: 'Booking date in YYYY-MM-DD format, "today", or "tomorrow".',
-          },
-          time: {
-            type: "string",
-            description: 'Appointment start time in HH:MM (24-hour) or "10:00 AM" format.',
-          },
-          clientName: {
-            type: "string",
-            description: "Patient's full name.",
-          },
-          serviceName: {
-            type: "string",
-            description: 'Service or consultation type (e.g., "Dental Checkup").',
-          },
-        },
-        required: ["date", "time", "clientName"],
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "list_appointments",
-      description: "List currently scheduled appointments.",
-      parameters: {
-        type: "object",
-        properties: {},
-        required: [],
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "cancel_appointment",
-      description: "Cancel the latest scheduled appointment.",
-      parameters: {
-        type: "object",
-        properties: {},
-        required: [],
-      },
-    },
-  },
-];
-
-function isValidIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function optionalTrimmedString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -258,37 +104,6 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
   return b64urlEncode(new Uint8Array(bits)) === parts[2];
 }
 
-function serializeTenant(row: TenantRow) {
-  return {
-    id: row.id,
-    name: row.business_name || row.user_name,
-    userName: row.user_name,
-    email: row.email,
-    businessName: row.business_name || row.user_name,
-    calendarId: row.calendar_id,
-    timeZone: row.timezone,
-    businessHoursStart: row.business_hours_start,
-    businessHoursEnd: row.business_hours_end,
-    appointmentDurationMinutes: row.appointment_duration_minutes,
-  };
-}
-
-function serializeAppointment(row: AppointmentRow) {
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    clientPhone: row.client_phone,
-    clientName: row.client_name,
-    googleEventId: row.google_event_id,
-    startTime: row.start_time,
-    endTime: row.end_time,
-    status: row.status,
-    summary: row.summary,
-    description: row.description,
-    clientEmail: row.client_email,
-  };
-}
-
 async function getAuthTenant(request: Request, env: Env): Promise<TenantRow | null> {
   const authHeader = request.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) return null;
@@ -296,12 +111,6 @@ async function getAuthTenant(request: Request, env: Env): Promise<TenantRow | nu
   if (!claims) return null;
   const tenant = await env.DB.prepare("SELECT * FROM user_owner WHERE id = ?").bind(claims.sub).first<TenantRow>();
   return tenant || null;
-}
-
-function parseHm(hm: string, fallbackH: number, fallbackM: number): [number, number] {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hm || "");
-  if (!m) return [fallbackH, fallbackM];
-  return [Math.min(23, Number(m[1])), Math.min(59, Number(m[2]))];
 }
 
 async function computeSlotsForDate(env: Env, tenant: TenantRow, dateStr: string) {
@@ -465,53 +274,6 @@ async function ensureDemoTenant(env: Env): Promise<TenantRow> {
   }
 
   return tenant!;
-}
-
-function resolveRelativeDate(raw: string | undefined, defaultDate: string): string {
-  const lower = (raw || "").toLowerCase().trim();
-  const today = new Date();
-  if (!lower || lower === "tomorrow" || lower === "amanha" || lower === "amanhã") {
-    return new Date(today.getTime() + 86400_000).toISOString().slice(0, 10);
-  }
-  if (lower === "today" || lower === "hoje") {
-    return today.toISOString().slice(0, 10);
-  }
-  if (isValidIsoDate(lower)) return lower;
-  return defaultDate;
-}
-
-function parseBookingDate(
-  raw: string | undefined,
-  todayIso: string,
-  tomorrowIso: string
-): { valid: true; isoDate: string } | { valid: false } {
-  const lower = (raw || "").toLowerCase().trim();
-  if (!lower || lower === "tomorrow" || lower === "amanha" || lower === "amanhã") {
-    return { valid: true, isoDate: tomorrowIso };
-  }
-  if (lower === "today" || lower === "hoje") {
-    return { valid: true, isoDate: todayIso };
-  }
-  if (isValidIsoDate(lower)) {
-    return { valid: true, isoDate: lower };
-  }
-  return { valid: false };
-}
-
-function normalizeTimeHm(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(raw.trim());
-  if (!m) return null;
-  let h = Number(m[1]);
-  const min = Number(m[2] || "0");
-  const mer = m[3]?.toLowerCase();
-  if (mer) {
-    if (h < 1 || h > 12) return null;
-    if (mer === "pm" && h < 12) h += 12;
-    if (mer === "am" && h === 12) h = 0;
-  }
-  if (h > 23 || min > 59) return null;
-  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
 function heuristicAgentDecision(text: string, tomorrowIso: string, todayIso: string): AgentDecision {
