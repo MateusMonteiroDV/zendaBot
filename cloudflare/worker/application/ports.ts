@@ -24,7 +24,7 @@ export interface FallbackInput {
 }
 
 export interface FallbackPolicy {
-  decide(input: FallbackInput): AgentDecision;
+  decide(input: FallbackInput): AgentDecision | null;
 }
 
 export type GoogleOAuthExchangeResult =

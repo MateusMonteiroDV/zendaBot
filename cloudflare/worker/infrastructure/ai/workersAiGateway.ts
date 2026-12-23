@@ -91,13 +91,13 @@ function parseToolCallEntry(rawCall: unknown, tenantId: string): AgentDecision |
 
 export function parseAiResponse(aiRes: unknown, tenantId: string): AgentDecision | null {
   if (!isPlainObject(aiRes)) {
-    console.warn("[ai] AI response is not an object; using heuristic fallback", { tenantId });
+    console.warn("[ai] AI response is not an object; invoking fallback policy", { tenantId });
     return null;
   }
 
   const { calls, malformed } = extractToolCalls(aiRes);
   if (malformed) {
-    console.warn("[ai] malformed tool_calls envelope; using heuristic fallback", { tenantId });
+    console.warn("[ai] malformed tool_calls envelope; invoking fallback policy", { tenantId });
     return null;
   }
 
@@ -120,7 +120,7 @@ export function parseAiResponse(aiRes: unknown, tenantId: string): AgentDecision
 
   const textReply = optionalTrimmedString(rawText);
   if (!textReply) {
-    console.warn("[ai] empty or unsupported AI payload; using heuristic fallback", { tenantId });
+    console.warn("[ai] empty or unsupported AI payload; invoking fallback policy", { tenantId });
     return null;
   }
 
@@ -149,7 +149,7 @@ export function createWorkersAiGateway(ai: Env["AI"]): SchedulingAiGateway {
         });
         return parseAiResponse(aiRes, tenantId);
       } catch (err) {
-        console.warn("[webhook] Workers AI call failed; using heuristic fallback", {
+        console.warn("[webhook] Workers AI call failed; invoking fallback policy", {
           tenantId,
           error: err instanceof Error ? err.message : "unknown",
         });
