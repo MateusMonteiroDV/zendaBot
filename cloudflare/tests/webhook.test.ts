@@ -521,10 +521,19 @@ test("returns trimmed ai:reply for pure non-empty text including tool_calls: nul
   assert.equal(apptCount?.cnt, 0);
 });
 
-test("falls back to heuristicAgentDecision on prototype/unknown tool, malformed args, empty payloads, and AI errors with tenantId & truncated toolName logs", async () => {
+test("fails closed with 503 error:ai_unavailable on prototype/unknown tool, malformed args, empty payloads, and AI errors without mutating D1", async () => {
   const warnings: unknown[][] = [];
   const origWarn = console.warn;
   console.warn = (...args: unknown[]) => warnings.push(args);
+
+  const beforeAppointments = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ?")
+    .bind(tenantId)
+    .first<{ cnt: number }>();
+  const beforeChat = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM chat_history WHERE tenant_id = ? AND role = 'assistant'")
+    .bind(tenantId)
+    .first<{ cnt: number }>();
 
   const longUnknownTool = `unknown_${"x".repeat(120)}`;
   const fallbackPayloads: Array<{ label: string; aiRun: () => Promise<Record<string, unknown>> }> = [
@@ -599,19 +608,30 @@ test("falls back to heuristicAgentDecision on prototype/unknown tool, malformed 
       const availRes = await sendWebhook("What times are available tomorrow?", {
         aiRun: item.aiRun,
       });
-      assert.equal(availRes.status, 200, `${item.label} availability status`);
-      const availBody = (await availRes.json()) as { reply: string; toolUsed: string };
-      assert.equal(availBody.toolUsed, "fallback:get_available_slots", item.label);
+      assert.equal(availRes.status, 503, `${item.label} availability status`);
+      const availBody = (await availRes.json()) as { message: string; reply: string; toolUsed: string };
+      assert.equal(availBody.toolUsed, "error:ai_unavailable", item.label);
       assert.equal(availBody.reply.trim().length > 0, true, item.label);
 
       const greetRes = await sendWebhook("Hello there", {
         aiRun: item.aiRun,
       });
-      assert.equal(greetRes.status, 200, `${item.label} greeting status`);
-      const greetBody = (await greetRes.json()) as { reply: string; toolUsed: string };
-      assert.equal(greetBody.toolUsed, "fallback:reply", item.label);
+      assert.equal(greetRes.status, 503, `${item.label} greeting status`);
+      const greetBody = (await greetRes.json()) as { message: string; reply: string; toolUsed: string };
+      assert.equal(greetBody.toolUsed, "error:ai_unavailable", item.label);
       assert.equal(greetBody.reply.trim().length > 0, true, item.label);
     }
+
+    const afterAppointments = await db
+      .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ cnt: number }>();
+    const afterChat = await db
+      .prepare("SELECT COUNT(*) AS cnt FROM chat_history WHERE tenant_id = ? AND role = 'assistant'")
+      .bind(tenantId)
+      .first<{ cnt: number }>();
+    assert.equal(afterAppointments?.cnt, beforeAppointments?.cnt);
+    assert.equal(afterChat?.cnt, beforeChat?.cnt);
 
     assert.equal(warnings.length >= fallbackPayloads.length * 2, true);
     for (const entry of warnings) {
@@ -628,23 +648,28 @@ test("falls back to heuristicAgentDecision on prototype/unknown tool, malformed 
   }
 });
 
-test("heuristic fallback parses time without capturing ISO date month, and normalizes/validates times and endTime", async () => {
+test("fail-closed rejects regex booking when AI fails, while normalizing/validating tool_calls times and endTime", async () => {
   const bookingDate = futureIsoDate(5);
   const origWarn = console.warn;
   console.warn = () => {};
 
   try {
-    const fallbackBookRes = await sendWebhook(`Book ${bookingDate} at 10:00 for Sarah Connor`, {
+    const failedBookRes = await sendWebhook(`Book ${bookingDate} at 10:00 for Sarah Connor`, {
       aiRun: async () => ({}),
     });
-    assert.equal(fallbackBookRes.status, 200);
-    const fallbackBookBody = (await fallbackBookRes.json()) as {
+    assert.equal(failedBookRes.status, 503);
+    const failedBookBody = (await failedBookRes.json()) as {
       toolUsed: string;
-      appointment?: { startTime: string; clientName: string };
+      appointment?: unknown;
     };
-    assert.equal(fallbackBookBody.toolUsed, "fallback:book_appointment");
-    assert.equal(fallbackBookBody.appointment?.startTime, `${bookingDate}T10:00:00.000Z`);
-    assert.equal(fallbackBookBody.appointment?.clientName, "Sarah Connor");
+    assert.equal(failedBookBody.toolUsed, "error:ai_unavailable");
+    assert.equal(failedBookBody.appointment, undefined);
+
+    const sarahCount = await db
+      .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ? AND client_name = 'Sarah Connor'")
+      .bind(tenantId)
+      .first<{ cnt: number }>();
+    assert.equal(sarahCount?.cnt, 0);
 
     const pmBookRes = await sendWebhook(`Book ${bookingDate} at 02:30 PM for Elena Vance`, {
       aiRun: async () => ({

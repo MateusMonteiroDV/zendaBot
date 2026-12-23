@@ -1,13 +1,13 @@
 import type { Env } from "./env.ts";
 import type { GoogleOAuthClient, PasswordHasher, TokenService } from "./application/ports.ts";
 import { createAuthUseCases } from "./application/use-cases/auth.ts";
-import { createProcessWebhookMessage } from "./application/use-cases/processWebhookMessage.ts";
 import { createSchedulingUseCases } from "./application/use-cases/scheduling.ts";
+import { createLangGraphWebhookProcessor } from "./infrastructure/agent/langGraphSchedulingAgent.ts";
 import { AI_MODEL, createWorkersAiGateway } from "./infrastructure/ai/workersAiGateway.ts";
 import { createD1AppointmentRepository } from "./infrastructure/d1/d1AppointmentRepository.ts";
 import { createD1ChatHistoryRepository } from "./infrastructure/d1/d1ChatHistoryRepository.ts";
 import { createD1TenantRepository } from "./infrastructure/d1/d1TenantRepository.ts";
-import { heuristicFallbackPolicy } from "./infrastructure/fallback/heuristicFallbackPolicy.ts";
+import { failClosedFallbackPolicy } from "./infrastructure/fallback/failClosedFallbackPolicy.ts";
 import { buildGoogleAuthUrl, exchangeGoogleCodeForProfile } from "./infrastructure/oauth/googleOAuthClient.ts";
 import {
   b64urlDecode,
@@ -74,11 +74,11 @@ export function createWorkerContainer(env: Env) {
     appointmentRepo,
   });
 
-  const processWebhookMessage = createProcessWebhookMessage({
+  const processWebhookMessage = createLangGraphWebhookProcessor({
     appointmentRepo,
     chatHistoryRepo,
     aiGateway,
-    fallbackPolicy: heuristicFallbackPolicy,
+    fallbackPolicy: failClosedFallbackPolicy,
   });
 
   return {
