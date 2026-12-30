@@ -15,6 +15,8 @@ import {
   createProcessWebhookMessage,
   SERVICE_UNAVAILABLE_MESSAGE,
 } from "../worker/application/use-cases/processWebhookMessage.ts";
+import { createLangGraphWebhookProcessor } from "../worker/infrastructure/agent/langGraphSchedulingAgent.ts";
+import { failClosedFallbackPolicy } from "../worker/infrastructure/fallback/failClosedFallbackPolicy.ts";
 import type { TenantRow } from "../worker/domain/types.ts";
 
 const baseTenant: TenantRow = {
@@ -281,4 +283,77 @@ test("auth use cases handle register, duplicate email 409, and login 401/200 pur
   const okLogin = await auth.login({ email: "ana@test.com", password: "password123" });
   assert.equal(okLogin.ok, true);
   if (okLogin.ok) assert.equal(okLogin.status, 200);
+});
+
+test("createLangGraphWebhookProcessor handles AI reply, custom fallback decision, and fail-closed 503", async () => {
+  const { appointmentRepo } = makeMemoryRepos();
+  const persisted: Array<{ role: string; content: string; toolUsed?: string }> = [];
+
+  const chatHistoryRepo: ChatHistoryRepository = {
+    async appendUserMessage(_id, _t, _p, content) {
+      persisted.push({ role: "user", content });
+    },
+    async appendAssistantMessage(_id, _t, _p, content, toolUsed) {
+      persisted.push({ role: "assistant", content, toolUsed });
+    },
+    async getRecent() {
+      return [];
+    },
+  };
+
+  // 1) Direct AI path: decide_action -> execute_tool -> END
+  const directGraph = createLangGraphWebhookProcessor({
+    appointmentRepo,
+    chatHistoryRepo,
+    aiGateway: { async decide() { return { action: "reply", reply: "Graph AI reply" }; } },
+    fallbackPolicy: failClosedFallbackPolicy,
+  });
+  const directRes = await directGraph({
+    tenant: baseTenant,
+    payload: { message: { conversation: "Hi" } },
+  });
+  assert.equal(directRes.status, 200);
+  assert.deepEqual(directRes.body, {
+    reply: "Graph AI reply",
+    toolUsed: "ai:reply",
+    appointment: undefined,
+  });
+
+  // 2) Fallback decision path: decide_action -> fallback_policy -> execute_tool -> END
+  const fallbackGraph = createLangGraphWebhookProcessor({
+    appointmentRepo,
+    chatHistoryRepo,
+    aiGateway: { async decide() { return null; } },
+    fallbackPolicy: { decide() { return { action: "reply", reply: "Graph fallback reply" }; } },
+  });
+  const fallbackRes = await fallbackGraph({
+    tenant: baseTenant,
+    payload: { message: { conversation: "Hi again" } },
+  });
+  assert.equal(fallbackRes.status, 200);
+  assert.deepEqual(fallbackRes.body, {
+    reply: "Graph fallback reply",
+    toolUsed: "fallback:reply",
+    appointment: undefined,
+  });
+
+  // 3) Fail-closed path: decide_action -> fallback_policy(none) -> END (503, no assistant chat_history write)
+  const countBeforeFail = persisted.filter((m) => m.role === "assistant").length;
+  const failClosedGraph = createLangGraphWebhookProcessor({
+    appointmentRepo,
+    chatHistoryRepo,
+    aiGateway: { async decide() { return null; } },
+    fallbackPolicy: failClosedFallbackPolicy,
+  });
+  const failRes = await failClosedGraph({
+    tenant: baseTenant,
+    payload: { message: { conversation: "Book tomorrow at 10am for Ana" } },
+  });
+  assert.equal(failRes.status, 503);
+  assert.deepEqual(failRes.body, {
+    message: SERVICE_UNAVAILABLE_MESSAGE,
+    reply: SERVICE_UNAVAILABLE_MESSAGE,
+    toolUsed: "error:ai_unavailable",
+  });
+  assert.equal(persisted.filter((m) => m.role === "assistant").length, countBeforeFail);
 });

@@ -83,19 +83,26 @@ export async function bookAppointmentInDb(
   const googleEventId = `edge-cal-${id.slice(0, 8)}`;
   const summary = params.serviceName || "Consultation";
 
-  const row = await appointmentRepo.create({
-    id,
-    tenantId: tenant.id,
-    clientPhone: params.clientPhone,
-    clientName: params.clientName,
-    googleEventId,
-    startTime: startDate.toISOString(),
-    endTime: endDate.toISOString(),
-    summary,
-    description: params.notes || "",
-    clientEmail: params.clientEmail || "",
-  });
-  return { conflict: false as const, appointment: serializeAppointment(row) };
+  try {
+    const row = await appointmentRepo.create({
+      id,
+      tenantId: tenant.id,
+      clientPhone: params.clientPhone,
+      clientName: params.clientName,
+      googleEventId,
+      startTime: startDate.toISOString(),
+      endTime: endDate.toISOString(),
+      summary,
+      description: params.notes || "",
+      clientEmail: params.clientEmail || "",
+    });
+    return { conflict: false as const, appointment: serializeAppointment(row) };
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(err.message)) {
+      return { conflict: true as const };
+    }
+    throw err;
+  }
 }
 
 export type SchedulingJsonResult<T> =

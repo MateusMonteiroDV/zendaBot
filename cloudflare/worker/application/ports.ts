@@ -24,7 +24,7 @@ export interface FallbackInput {
 }
 
 export interface FallbackPolicy {
-  decide(input: FallbackInput): AgentDecision;
+  decide(input: FallbackInput): AgentDecision | null;
 }
 
 export type GoogleOAuthExchangeResult =
@@ -86,8 +86,8 @@ export interface AppointmentRepository {
   insert(input: CreateAppointmentInput): Promise<void>;
   create(input: CreateAppointmentInput): Promise<AppointmentRow>;
   countByTenant(tenantId: string): Promise<number>;
-  listUpcomingScheduled(tenantId: string, limit?: number): Promise<AppointmentRow[]>;
-  findLatestScheduled(tenantId: string): Promise<AppointmentRow | null>;
+  listUpcomingScheduled(tenantId: string, limit?: number, clientPhone?: string): Promise<AppointmentRow[]>;
+  findLatestScheduled(tenantId: string, clientPhone?: string): Promise<AppointmentRow | null>;
   cancelById(id: string, tenantId: string): Promise<void>;
   cancelByTarget(tenantId: string, target: string): Promise<void>;
   listByTenant(tenantId: string, phoneFilter?: string): Promise<AppointmentRow[]>;
@@ -102,6 +102,17 @@ export interface ChatHistoryRepository {
   appendUserMessage(id: string, tenantId: string, clientPhone: string, content: string): Promise<void>;
   appendAssistantMessage(id: string, tenantId: string, clientPhone: string, content: string, toolUsed: string): Promise<void>;
   getRecent(tenantId: string, clientPhone: string, limit?: number): Promise<ChatHistoryRow[]>;
+}
+
+export type WebhookIdempotencyClaimResult =
+  | { state: "claimed" }
+  | { state: "in_progress" }
+  | { state: "completed"; status: number; body: Record<string, unknown> };
+
+export interface WebhookIdempotencyRepository {
+  claim(tenantId: string, messageId: string, staleAfterMs?: number): Promise<WebhookIdempotencyClaimResult>;
+  complete(tenantId: string, messageId: string, status: number, body: Record<string, unknown>): Promise<void>;
+  release(tenantId: string, messageId: string): Promise<void>;
 }
 
 export interface PasswordHasher {

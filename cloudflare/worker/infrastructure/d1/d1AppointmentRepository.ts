@@ -62,19 +62,31 @@ export function createD1AppointmentRepository(db: D1Database): AppointmentReposi
       return row?.cnt ?? 0;
     },
 
-    async listUpcomingScheduled(tenantId: string, limit = 5): Promise<AppointmentRow[]> {
-      const { results } = await db
-        .prepare("SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' ORDER BY start_time ASC LIMIT ?")
-        .bind(tenantId, limit)
-        .all<AppointmentRow>();
+    async listUpcomingScheduled(tenantId: string, limit = 5, clientPhone?: string): Promise<AppointmentRow[]> {
+      const query = clientPhone
+        ? db
+            .prepare(
+              "SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' AND client_phone = ? ORDER BY start_time ASC LIMIT ?"
+            )
+            .bind(tenantId, clientPhone, limit)
+        : db
+            .prepare("SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' ORDER BY start_time ASC LIMIT ?")
+            .bind(tenantId, limit);
+      const { results } = await query.all<AppointmentRow>();
       return results;
     },
 
-    async findLatestScheduled(tenantId: string): Promise<AppointmentRow | null> {
-      const latest = await db
-        .prepare("SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' ORDER BY created_at DESC LIMIT 1")
-        .bind(tenantId)
-        .first<AppointmentRow>();
+    async findLatestScheduled(tenantId: string, clientPhone?: string): Promise<AppointmentRow | null> {
+      const query = clientPhone
+        ? db
+            .prepare(
+              "SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' AND client_phone = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            )
+            .bind(tenantId, clientPhone)
+        : db
+            .prepare("SELECT * FROM appointments WHERE tenant_id = ? AND status = 'scheduled' ORDER BY created_at DESC LIMIT 1")
+            .bind(tenantId);
+      const latest = await query.first<AppointmentRow>();
       return latest || null;
     },
 

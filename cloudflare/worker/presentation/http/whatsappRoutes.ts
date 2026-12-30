@@ -26,7 +26,7 @@ export async function handleWhatsappRoutes(
 
   if (action === "webhook" && request.method === "POST") {
     const body = (await request.json().catch(() => null)) as {
-      key?: { remoteJid?: string };
+      key?: { id?: string; remoteJid?: string };
       pushName?: string;
       message?: { conversation?: string };
     } | null;

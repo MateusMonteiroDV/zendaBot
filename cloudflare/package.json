@@ -11,5 +11,10 @@
     "esbuild": "^0.28.2",
     "miniflare": "^5.20261208.1",
     "wrangler": "^4.172.1"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.5.7",
+    "@langchain/langgraph": "^1.8.2",
+    "zod": "^4.6.7"
   }
 }
