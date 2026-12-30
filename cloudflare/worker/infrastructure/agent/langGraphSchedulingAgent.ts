@@ -10,6 +10,7 @@ import {
   buildAiUnavailableResult,
   executeWebhookDecision,
   loadWebhookContext,
+  withWebhookIdempotency,
 } from "../../application/use-cases/processWebhookMessage.ts";
 import type { AgentDecision, TenantRow } from "../../domain/types.ts";
 
@@ -91,13 +92,15 @@ export function createLangGraphWebhookProcessor(deps: ProcessWebhookMessageDeps)
     tenant: TenantRow;
     payload: WebhookPayload | null;
   }): Promise<ProcessWebhookResult> {
-    const loaded = await loadWebhookContext(deps, input);
-    if (!loaded.ok) return loaded.result;
+    return withWebhookIdempotency(deps, input, async () => {
+      const loaded = await loadWebhookContext(deps, input);
+      if (!loaded.ok) return loaded.result;
 
-    const finalState = await compiledWebhookGraph.invoke(
-      { context: loaded.context },
-      { configurable: { deps }, recursionLimit: 6 }
-    );
-    return finalState.result ?? buildAiUnavailableResult();
+      const finalState = await compiledWebhookGraph.invoke(
+        { context: loaded.context },
+        { configurable: { deps }, recursionLimit: 6 }
+      );
+      return finalState.result ?? buildAiUnavailableResult();
+    });
   };
 }

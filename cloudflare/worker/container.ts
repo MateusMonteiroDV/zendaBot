@@ -3,10 +3,16 @@ import type { GoogleOAuthClient, PasswordHasher, TokenService } from "./applicat
 import { createAuthUseCases } from "./application/use-cases/auth.ts";
 import { createSchedulingUseCases } from "./application/use-cases/scheduling.ts";
 import { createLangGraphWebhookProcessor } from "./infrastructure/agent/langGraphSchedulingAgent.ts";
-import { AI_MODEL, createWorkersAiGateway } from "./infrastructure/ai/workersAiGateway.ts";
+import {
+  AI_MODEL,
+  createAiCircuitBreaker,
+  createWorkersAiGateway,
+  FALLBACK_AI_MODEL,
+} from "./infrastructure/ai/workersAiGateway.ts";
 import { createD1AppointmentRepository } from "./infrastructure/d1/d1AppointmentRepository.ts";
 import { createD1ChatHistoryRepository } from "./infrastructure/d1/d1ChatHistoryRepository.ts";
 import { createD1TenantRepository } from "./infrastructure/d1/d1TenantRepository.ts";
+import { createD1WebhookIdempotencyRepository } from "./infrastructure/d1/d1WebhookIdempotencyRepository.ts";
 import { failClosedFallbackPolicy } from "./infrastructure/fallback/failClosedFallbackPolicy.ts";
 import { buildGoogleAuthUrl, exchangeGoogleCodeForProfile } from "./infrastructure/oauth/googleOAuthClient.ts";
 import {
@@ -23,10 +29,14 @@ import {
 
 export { AI_MODEL };
 
+// Isolate-scoped circuit breaker for Cloudflare Free (no Redis/KV required).
+const aiCircuitBreaker = createAiCircuitBreaker();
+
 export function createWorkerContainer(env: Env) {
   const tenantRepo = createD1TenantRepository(env.DB);
   const appointmentRepo = createD1AppointmentRepository(env.DB);
   const chatHistoryRepo = createD1ChatHistoryRepository(env.DB);
+  const idempotencyRepo = createD1WebhookIdempotencyRepository(env.DB);
 
   const passwordHasher: PasswordHasher = {
     hash: hashPassword,
@@ -59,7 +69,10 @@ export function createWorkerContainer(env: Env) {
       }),
   };
 
-  const aiGateway = createWorkersAiGateway(env.AI);
+  const aiGateway = createWorkersAiGateway(env.AI, {
+    fallbackModel: env.AI_FALLBACK_MODEL?.trim() || FALLBACK_AI_MODEL,
+    circuitBreaker: aiCircuitBreaker,
+  });
 
   const auth = createAuthUseCases({
     tenantRepo,
@@ -79,6 +92,7 @@ export function createWorkerContainer(env: Env) {
     chatHistoryRepo,
     aiGateway,
     fallbackPolicy: failClosedFallbackPolicy,
+    idempotencyRepo,
   });
 
   return {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,11 @@ import { Miniflare } from "miniflare";
 import worker from "../worker/index.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const migrationSql = readFileSync(resolve(__dirname, "../migrations/0001_init.sql"), "utf8");
+const migrationsDir = resolve(__dirname, "../migrations");
+const migrationSqlList = readdirSync(migrationsDir)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(resolve(migrationsDir, name), "utf8"));
 
 const JWT_SECRET = "test-jwt-secret-for-miniflare";
 
@@ -25,12 +29,14 @@ function futureIsoDate(daysAhead: number): string {
 }
 
 async function applySchema(d1: D1Database) {
-  const statements = migrationSql
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const stmt of statements) {
-    await d1.prepare(stmt).run();
+  for (const sql of migrationSqlList) {
+    const statements = sql
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const stmt of statements) {
+      await d1.prepare(stmt).run();
+    }
   }
 }
 
@@ -74,19 +80,26 @@ async function sendWebhook(
     targetTenantId?: string;
     token?: string | null;
     remoteJid?: string;
+    messageId?: string;
     dbOverride?: D1Database;
     aiRun?: (model: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
   } = {}
 ) {
   const id = options.targetTenantId ?? tenantId;
   const token = options.token === null ? undefined : options.token ?? authToken;
+  const key: { id?: string; remoteJid: string } = {
+    remoteJid: options.remoteJid || "14155550100@s.whatsapp.net",
+  };
+  if (options.messageId !== undefined) {
+    key.id = options.messageId;
+  }
   return callWorker(`/api/whatsapp/${id}/webhook`, {
     method: "POST",
     token,
     dbOverride: options.dbOverride,
     aiRun: options.aiRun,
     body: {
-      key: { remoteJid: options.remoteJid || "14155550100@s.whatsapp.net" },
+      key,
       pushName: "Web Guest",
       message: { conversation: text },
     },
@@ -140,6 +153,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  await db.prepare("DELETE FROM webhook_idempotency").run();
   await db.prepare("DELETE FROM appointments").run();
   await db.prepare("DELETE FROM chat_history").run();
 });
@@ -301,6 +315,10 @@ test("legacy tool_calls books appointment in D1, detects conflict, and calls AI 
   };
   assert.equal(conflictBody.toolUsed, "tool:book_appointment(conflict)");
   assert.equal(conflictBody.appointment, undefined);
+  assert.match(conflictBody.reply, /Available times on/);
+  const alternativesSection = conflictBody.reply.split("Available times on")[1] ?? "";
+  assert.match(alternativesSection, /08:00/);
+  assert.equal(alternativesSection.includes("10:00"), false);
 
   const apptCountAfter = await db
     .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ?")
@@ -943,4 +961,157 @@ test("returns 503 JSON without leaking internals on D1 initial chat_history or t
     console.error = origError;
     console.warn = origWarn;
   }
+});
+
+test("deduplicates webhook retries by key.id and releases claim on transient 503", async () => {
+  const bookingDate = futureIsoDate(6);
+  let aiCalls = 0;
+
+  const first = await sendWebhook(`Book ${bookingDate} at 11:00 for Nora`, {
+    messageId: "wamid-123",
+    aiRun: async () => {
+      aiCalls += 1;
+      return {
+        tool_calls: [
+          {
+            name: "book_appointment",
+            arguments: { date: bookingDate, time: "11:00", clientName: "Nora" },
+          },
+        ],
+      };
+    },
+  });
+  assert.equal(first.status, 200);
+  const firstBody = (await first.json()) as { toolUsed: string; reply: string };
+  assert.equal(firstBody.toolUsed, "tool:book_appointment");
+
+  const replay = await sendWebhook(`Book ${bookingDate} at 11:00 for Nora`, {
+    messageId: "wamid-123",
+    aiRun: async () => {
+      aiCalls += 1;
+      return { response: "Should not run" };
+    },
+  });
+  assert.equal(replay.status, 200);
+  const replayBody = (await replay.json()) as { toolUsed: string; reply: string };
+  assert.equal(replayBody.toolUsed, "tool:book_appointment");
+  assert.equal(replayBody.reply, firstBody.reply);
+  assert.equal(aiCalls, 1);
+
+  const apptCount = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ?")
+    .bind(tenantId)
+    .first<{ cnt: number }>();
+  assert.equal(apptCount?.cnt, 1);
+
+  // Transient 503 releases idempotency claim so a later retry succeeds.
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const failed = await sendWebhook("Say hi", {
+      messageId: "wamid-retry-ok",
+      aiRun: async () => {
+        throw new Error("Temporary outage");
+      },
+    });
+    assert.equal(failed.status, 503);
+
+    const recovered = await sendWebhook("Say hi", {
+      messageId: "wamid-retry-ok",
+      aiRun: async () => ({ response: "Hello after retry!" }),
+    });
+    assert.equal(recovered.status, 200);
+    const recoveredBody = (await recovered.json()) as { toolUsed: string; reply: string };
+    assert.equal(recoveredBody.toolUsed, "ai:reply");
+    assert.equal(recoveredBody.reply, "Hello after retry!");
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("prevents double-booking under concurrent webhook requests for the same slot", async () => {
+  const bookingDate = futureIsoDate(7);
+  const [resA, resB] = await Promise.all([
+    sendWebhook(`Book ${bookingDate} at 13:00 for Patient A`, {
+      remoteJid: "14155550101@s.whatsapp.net",
+      aiRun: async () => ({
+        tool_calls: [
+          {
+            name: "book_appointment",
+            arguments: { date: bookingDate, time: "13:00", clientName: "Patient A" },
+          },
+        ],
+      }),
+    }),
+    sendWebhook(`Book ${bookingDate} at 13:00 for Patient B`, {
+      remoteJid: "14155550102@s.whatsapp.net",
+      aiRun: async () => ({
+        tool_calls: [
+          {
+            name: "book_appointment",
+            arguments: { date: bookingDate, time: "13:00", clientName: "Patient B" },
+          },
+        ],
+      }),
+    }),
+  ]);
+
+  assert.equal(resA.status, 200);
+  assert.equal(resB.status, 200);
+  const bodyA = (await resA.json()) as { toolUsed: string };
+  const bodyB = (await resB.json()) as { toolUsed: string };
+  assert.deepEqual([bodyA.toolUsed, bodyB.toolUsed].sort(), [
+    "tool:book_appointment",
+    "tool:book_appointment(conflict)",
+  ]);
+
+  const apptCount = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM appointments WHERE tenant_id = ?")
+    .bind(tenantId)
+    .first<{ cnt: number }>();
+  assert.equal(apptCount?.cnt, 1);
+});
+
+test("isolates list_appointments and cancel_appointment by clientPhone within the same tenant", async () => {
+  const bookingDate = futureIsoDate(8);
+
+  const bookA = await sendWebhook(`Book ${bookingDate} at 15:00 for Patient A`, {
+    remoteJid: "14155550100@s.whatsapp.net",
+    aiRun: async () => ({
+      tool_calls: [
+        {
+          name: "book_appointment",
+          arguments: { date: bookingDate, time: "15:00", clientName: "Patient A" },
+        },
+      ],
+    }),
+  });
+  assert.equal(bookA.status, 200);
+
+  const listB = await sendWebhook("List my appointments", {
+    remoteJid: "14155550200@s.whatsapp.net",
+    aiRun: async () => ({
+      tool_calls: [{ name: "list_appointments", arguments: {} }],
+    }),
+  });
+  assert.equal(listB.status, 200);
+  const listBBody = (await listB.json()) as { reply: string };
+  assert.equal(listBBody.reply.includes("Patient A"), false);
+  assert.match(listBBody.reply, /no scheduled appointments/i);
+
+  const cancelB = await sendWebhook("Cancel my appointment", {
+    remoteJid: "14155550200@s.whatsapp.net",
+    aiRun: async () => ({
+      tool_calls: [{ name: "cancel_appointment", arguments: {} }],
+    }),
+  });
+  assert.equal(cancelB.status, 200);
+  const cancelBBody = (await cancelB.json()) as { reply: string };
+  assert.match(cancelBBody.reply, /could not find an active scheduled appointment/i);
+
+  const rowA = await db
+    .prepare("SELECT status FROM appointments WHERE tenant_id = ? AND client_phone = ?")
+    .bind(tenantId, "14155550100")
+    .first<{ status: string }>();
+  assert.equal(rowA?.status, "scheduled");
 });

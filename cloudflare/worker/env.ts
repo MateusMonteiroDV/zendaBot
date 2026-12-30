@@ -12,6 +12,7 @@ export interface Env {
     }>;
   };
   ASSETS: Fetcher;
+  AI_FALLBACK_MODEL?: string;
   JWT_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,20 +7,27 @@ import { Miniflare } from "miniflare";
 import { createD1AppointmentRepository } from "../worker/infrastructure/d1/d1AppointmentRepository.ts";
 import { createD1ChatHistoryRepository } from "../worker/infrastructure/d1/d1ChatHistoryRepository.ts";
 import { createD1TenantRepository } from "../worker/infrastructure/d1/d1TenantRepository.ts";
+import { createD1WebhookIdempotencyRepository } from "../worker/infrastructure/d1/d1WebhookIdempotencyRepository.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const migrationSql = readFileSync(resolve(__dirname, "../migrations/0001_init.sql"), "utf8");
+const migrationsDir = resolve(__dirname, "../migrations");
+const migrationSqlList = readdirSync(migrationsDir)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(resolve(migrationsDir, name), "utf8"));
 
 let mf: Miniflare;
 let db: D1Database;
 
 async function applySchema(d1: D1Database) {
-  const statements = migrationSql
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const stmt of statements) {
-    await d1.prepare(stmt).run();
+  for (const sql of migrationSqlList) {
+    const statements = sql
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const stmt of statements) {
+      await d1.prepare(stmt).run();
+    }
   }
 }
 
@@ -61,6 +68,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  await db.prepare("DELETE FROM webhook_idempotency").run();
   await db.prepare("DELETE FROM chat_history").run();
   await db.prepare("DELETE FROM appointments").run();
   await db.prepare("DELETE FROM user_owner").run();
@@ -183,4 +191,128 @@ test("d1ChatHistoryRepository preserves ordering with rowid tie-break", async ()
   assert.equal(recent.length, 2);
   assert.deepEqual(recent[0], { role: "assistant", content: "Second" });
   assert.deepEqual(recent[1], { role: "user", content: "First" });
+});
+
+test("d1AppointmentRepository scopes list/cancel lookup by clientPhone and enforces partial unique active slot", async () => {
+  const tenantRepo = createD1TenantRepository(db);
+  const apptRepo = createD1AppointmentRepository(db);
+
+  await tenantRepo.create({
+    id: "t-1",
+    userName: "Owner 1",
+    email: "o1@test",
+    passwordHash: "h1",
+    businessName: "Clinic 1",
+    authProvider: "password",
+  });
+
+  await apptRepo.create({
+    id: "a-1",
+    tenantId: "t-1",
+    clientPhone: "14155550111",
+    clientName: "Alice",
+    googleEventId: "g-1",
+    startTime: "2026-12-20T10:00:00.000Z",
+    endTime: "2026-12-20T10:30:00.000Z",
+    summary: "Consult",
+    description: "",
+    clientEmail: "",
+  });
+
+  await apptRepo.create({
+    id: "a-2",
+    tenantId: "t-1",
+    clientPhone: "14155550222",
+    clientName: "Bob",
+    googleEventId: "g-2",
+    startTime: "2026-12-20T11:00:00.000Z",
+    endTime: "2026-12-20T11:30:00.000Z",
+    summary: "Cleaning",
+    description: "",
+    clientEmail: "",
+  });
+
+  assert.deepEqual(
+    (await apptRepo.listUpcomingScheduled("t-1", 5, "14155550111")).map((r) => r.id),
+    ["a-1"]
+  );
+  assert.equal((await apptRepo.findLatestScheduled("t-1", "14155550111"))?.id, "a-1");
+  assert.equal(await apptRepo.findLatestScheduled("t-1", "14155559999"), null);
+
+  await assert.rejects(
+    () =>
+      apptRepo.create({
+        id: "a-dup",
+        tenantId: "t-1",
+        clientPhone: "14155550333",
+        clientName: "Carol",
+        googleEventId: "g-dup",
+        startTime: "2026-12-20T10:00:00.000Z",
+        endTime: "2026-12-20T10:30:00.000Z",
+        summary: "Dup",
+        description: "",
+        clientEmail: "",
+      }),
+    /UNIQUE constraint failed/i
+  );
+
+  // Cancelling frees the slot for re-booking under the partial unique index.
+  await apptRepo.cancelById("a-1", "t-1");
+  const rebooked = await apptRepo.create({
+    id: "a-rebook",
+    tenantId: "t-1",
+    clientPhone: "14155550333",
+    clientName: "Carol",
+    googleEventId: "g-rebook",
+    startTime: "2026-12-20T10:00:00.000Z",
+    endTime: "2026-12-20T10:30:00.000Z",
+    summary: "Rebook",
+    description: "",
+    clientEmail: "",
+  });
+  assert.equal(rebooked.id, "a-rebook");
+});
+
+test("d1WebhookIdempotencyRepository handles atomic claim, in_progress, replay, release, and stale reclaim", async () => {
+  const tenantRepo = createD1TenantRepository(db);
+  await tenantRepo.create({
+    id: "t-1",
+    userName: "Owner 1",
+    email: "o1@test",
+    passwordHash: "h1",
+    businessName: "Clinic 1",
+    authProvider: "password",
+  });
+
+  let fakeNow = Date.parse("2026-12-30T10:00:00.000Z");
+  const repo = createD1WebhookIdempotencyRepository(db, () => fakeNow);
+
+  assert.deepEqual(await repo.claim("t-1", "msg-1"), { state: "claimed" });
+  assert.deepEqual(await repo.claim("t-1", "msg-1"), { state: "in_progress" });
+
+  // Stale processing record can be reclaimed atomically after staleAfterMs.
+  fakeNow += 61_000;
+  assert.deepEqual(await repo.claim("t-1", "msg-1", 60_000), { state: "claimed" });
+  assert.deepEqual(await repo.claim("t-1", "msg-1", 60_000), { state: "in_progress" });
+
+  // Complete stores cached payload for replays.
+  await repo.complete("t-1", "msg-1", 200, { reply: "Cached ok", toolUsed: "ai:reply" });
+  assert.deepEqual(await repo.claim("t-1", "msg-1"), {
+    state: "completed",
+    status: 200,
+    body: { reply: "Cached ok", toolUsed: "ai:reply" },
+  });
+
+  // Release removes processing entries so transient failures can be retried.
+  assert.deepEqual(await repo.claim("t-1", "msg-2"), { state: "claimed" });
+  await repo.release("t-1", "msg-2");
+  assert.deepEqual(await repo.claim("t-1", "msg-2"), { state: "claimed" });
+
+  // Release must not delete completed records.
+  await repo.release("t-1", "msg-1");
+  assert.deepEqual(await repo.claim("t-1", "msg-1"), {
+    state: "completed",
+    status: 200,
+    body: { reply: "Cached ok", toolUsed: "ai:reply" },
+  });
 });
